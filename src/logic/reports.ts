@@ -128,7 +128,9 @@ export function exerciseProgress(sets: SetLog[], from: string, to: string, sessi
     const lastInRange = [...groupBy(list, (s) => s.sessionId).values()].sort((a, b) => b[0].date.localeCompare(a[0].date))[0];
     const first = lastInRange[0];
     const planned = plannedSets(sessions.find((x) => x.id === first.sessionId), first.blockId, first.exerciseId, settings) ?? 2;
-    const ready = lastInRange.length >= planned && lastInRange.every((s) => s.reps !== undefined && s.targetMax !== undefined && s.reps >= s.targetMax && s.load !== undefined);
+    // séries extras (além do prescrito) não contam: uma série a mais com menos repetições não tira o "pronta"
+    const work = [...lastInRange].sort((a, b) => a.setIndex - b.setIndex).slice(0, planned);
+    const ready = work.length >= planned && work.every((s) => s.reps !== undefined && s.targetMax !== undefined && s.reps >= s.targetMax && s.load !== undefined);
     out.push({
       exerciseId: best.exerciseId,
       name: best.exerciseName,

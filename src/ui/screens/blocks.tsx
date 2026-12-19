@@ -8,6 +8,7 @@ import type { AbsExercise, PlanBlock, PlanExercise, Session, SetLog } from '../.
 import { PlayAudio, Sheet, Stepper } from '../components/common';
 import { IconCheck, IconMic, IconPlus } from '../icons';
 import { slug } from '../../logic/session';
+import { SwapSheet } from './swap';
 
 // ---------- utilidades ----------
 
@@ -105,6 +106,7 @@ export function SingleBlock({ session, block, onDone }: { session: Session; bloc
   const [skipWarm, setSkipWarm] = useState(false);
   const [editing, setEditing] = useState<SetLog | null>(null);
   const [extra, setExtra] = useState(0);
+  const [swapping, setSwapping] = useState(false);
   const total = p.sets + p.extraSets + extra;
   const needWarm = p.warmupSets > warm.length && done.length === 0 && !skipWarm;
   const timeBased = p.measure === 'time';
@@ -130,6 +132,9 @@ export function SingleBlock({ session, block, onDone }: { session: Session; bloc
           {p.warmupSets ? ` · ${p.warmupSets} de aquecimento antes` : ''}
           {p.detail ? ` · ${p.detail}` : ''}
         </div>
+        <button class="link" onClick={() => setSwapping(true)}>
+          Trocar exercício
+        </button>
       </div>
 
       {ex.cycle && session.effectiveType === 'S3' && s.weeks.S3.altMin && (
@@ -177,8 +182,9 @@ export function SingleBlock({ session, block, onDone }: { session: Session; bloc
       {/* séries de trabalho */}
       {Array.from({ length: Math.max(total, done.length) }, (_, i) => {
         const d = done[i];
-        const optional = i >= p.sets;
-        const label = `Série ${i + 1}${optional ? ' (opc.)' : ''}`;
+        const optional = i >= p.sets && i < p.sets + p.extraSets;
+        const isExtra = i >= p.sets + p.extraSets;
+        const label = `Série ${i + 1}${isExtra ? ' · extra' : optional ? ' (opc.)' : ''}`;
         if (d) return <SetRowView label={label} set={d} onEdit={() => setEditing(d)} />;
         if (i === done.length && !needWarm) {
           const target = p.targets?.[i];
@@ -192,7 +198,13 @@ export function SingleBlock({ session, block, onDone }: { session: Session; bloc
               load={prefillLoad(i, done, last, sug?.loads)}
               optionalLoad={ex.equipment === 'peso-corporal'}
               onSave={(v) => save(v)}
-              secondary={optional ? { label: 'Pular as opcionais', run: onDone } : undefined}
+              secondary={
+                isExtra && extra > 0
+                  ? { label: 'Cancelar', run: () => setExtra(Math.max(0, extra - 1)) }
+                  : optional
+                    ? { label: 'Pular as opcionais', run: onDone }
+                    : undefined
+              }
             />
           );
         }
@@ -207,17 +219,16 @@ export function SingleBlock({ session, block, onDone }: { session: Session; bloc
       {done.length >= p.sets + p.extraSets + extra && (
         <div class="stack">
           <div class="notice ok">Exercício concluído. Mandou bem!</div>
-          <div class="row">
-            <button class="btn btn-primary btn-block" style={{ flex: 2 }} onClick={onDone}>
-              Próximo exercício
-            </button>
-            <button class="btn" style={{ flex: 1 }} onClick={() => setExtra(extra + 1)} aria-label="Adicionar série extra">
-              <IconPlus size={20} /> Série
-            </button>
-          </div>
+          <button class="btn btn-primary btn-xl btn-block" onClick={onDone}>
+            Próximo exercício
+          </button>
+          <button class="btn btn-block" onClick={() => setExtra(extra + 1)}>
+            <IconPlus size={20} /> Fazer mais uma série
+          </button>
         </div>
       )}
       {editing && <EditSetSheet set={editing} onClose={() => setEditing(null)} />}
+      {swapping && <SwapSheet session={session} block={block} onClose={() => setSwapping(false)} />}
     </div>
   );
 }
@@ -291,6 +302,7 @@ export function BisetBlock({ session, block, onDone }: { session: Session; block
   const sugB = loadSuggestion(lastB, pb, b.equipment);
   const [editing, setEditing] = useState<SetLog | null>(null);
   const [extraRounds, setExtraRounds] = useState(0);
+  const [swapping, setSwapping] = useState(false);
   const totalRounds = rounds + extraRounds;
   const finished = round >= totalRounds;
 
@@ -305,6 +317,9 @@ export function BisetBlock({ session, block, onDone }: { session: Session; block
           {pa.label} cada
         </div>
         <div class="small">{rounds} rodadas · descanso só depois do par</div>
+        <button class="link" onClick={() => setSwapping(true)}>
+          Trocar um exercício
+        </button>
       </div>
       {(lastA || lastB) && (
         <div class="ref stack" style={{ gap: '4px' }}>
@@ -337,7 +352,7 @@ export function BisetBlock({ session, block, onDone }: { session: Session; block
           return (
             <PairEntry
               key={`${block.id}-${r}-${!!sa}-${!!sb}`}
-              title={`Rodada ${r + 1}`}
+              title={`Rodada ${r + 1}${r >= rounds ? ' · extra' : ''}`}
               items={[
                 { ex: a, done: sa, reps: lastA?.sets[r]?.reps ?? pa.min, load: prefillLoad(r, doneA, lastA, sugA?.loads) },
                 { ex: b, done: sb, reps: lastB?.sets[r]?.reps ?? pb.min, load: prefillLoad(r, doneB, lastB, sugB?.loads) },
@@ -360,17 +375,16 @@ export function BisetBlock({ session, block, onDone }: { session: Session; block
       {finished && (
         <div class="stack">
           <div class="notice ok">Bi-set concluído!</div>
-          <div class="row">
-            <button class="btn btn-primary btn-block" style={{ flex: 2 }} onClick={onDone}>
-              Próximo
-            </button>
-            <button class="btn" style={{ flex: 1 }} onClick={() => setExtraRounds(extraRounds + 1)}>
-              <IconPlus size={20} /> Rodada
-            </button>
-          </div>
+          <button class="btn btn-primary btn-xl btn-block" onClick={onDone}>
+            Próximo
+          </button>
+          <button class="btn btn-block" onClick={() => setExtraRounds(extraRounds + 1)}>
+            <IconPlus size={20} /> Fazer mais uma rodada
+          </button>
         </div>
       )}
       {editing && <EditSetSheet set={editing} onClose={() => setEditing(null)} />}
+      {swapping && <SwapSheet session={session} block={block} onClose={() => setSwapping(false)} />}
     </div>
   );
 }

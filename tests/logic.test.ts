@@ -5,7 +5,7 @@ import { isPeriodDay, phaseOf } from '../src/logic/menstrual';
 import { wordsToDigits, normalize } from '../src/logic/numbers';
 import { lastTime, loadSuggestion } from '../src/logic/progression';
 import { exerciseProgress, goals, weeklyReport } from '../src/logic/reports';
-import { sessionMinutes, suggestNext } from '../src/logic/session';
+import { sessionMinutes, suggestNext, swapExercise, swapOptions } from '../src/logic/session';
 import { parseVoice } from '../src/logic/voice';
 import { localWeeklyComment } from '../src/logic/comment';
 import { defaultPlan } from '../src/plan/defaultPlan';
@@ -214,6 +214,13 @@ describe('relatórios e metas', () => {
     expect(item.sets).toBe(0);
     expect(item.minutes).toBe(54);
   });
+  it('série extra (6 reps, carga maior) não tira o "pronta para subir carga"', () => {
+    const blockId = w('perna-1').blocks.find((b) => b.exercises.some((e) => e.id === 'stiff'))!.id;
+    const st = (i: number, reps = 8, load = 40) => mkSet({ sessionId: 'a', date: '2027-01-04', blockId, setIndex: i, reps, load, key: 'stiff|S1', exerciseId: 'stiff', exerciseName: 'Stiff', targetMax: 8 });
+    const r = exerciseProgress([st(0), st(1), st(2), st(3), st(4, 6, 50)], '2027-01-04', '2027-01-10', sessions, settings);
+    expect(r[0].ready).toBe(true);
+    expect(r[0].now).toBe('6 × 50 kg'); // a melhor série aparece
+  });
   it('próximo treino sugerido segue a sequência e o preguiça ocupa o lugar da perna', () => {
     expect(suggestNext(plan, [])?.workout.id).toBe('perna-1');
     const lazy = sess('z', '2027-01-08', 'perna-preguica', 'perna', { lazy: true, replaces: 'perna-2' });
@@ -226,5 +233,31 @@ describe('relatórios e metas', () => {
   it('datas', () => {
     expect(weekStart('2027-01-10')).toBe('2027-01-04');
     expect(addDays('2027-02-28', 1)).toBe('2027-03-01');
+  });
+});
+
+describe('trocar exercício', () => {
+  const perna2 = w('perna-2');
+  const blk = perna2.blocks.find((b) => b.exercises.some((e) => e.id === 'bulgaro'))!;
+  it('mantém séries e faixa do ciclo e troca nome e equipamento', () => {
+    const out = swapExercise(perna2, blk.id, 'bulgaro', { id: 'afundo-smith', name: 'Afundo no Smith', equipment: 'barra' })!;
+    const ex = out.blocks.find((b) => b.id === blk.id)!.exercises[0];
+    const old = blk.exercises[0];
+    expect(ex).toMatchObject({ id: 'afundo-smith', name: 'Afundo no Smith', equipment: 'barra', cycle: old.cycle, sets: old.sets, extraSets: old.extraSets });
+    expect(perna2.blocks.find((b) => b.id === blk.id)!.exercises[0].id).toBe('bulgaro'); // original intacto
+    expect(prescription(ex, out.blocks.find((b) => b.id === blk.id)!, 'S1', { weeks: DEFAULT_WEEKS, restFixed: 75, restBiset: 75 }).key).toBe('afundo-smith|S1');
+  });
+  it('bloco ou exercício inexistente não troca', () => {
+    expect(swapExercise(perna2, 'nao-existe', 'bulgaro', { id: 'x', name: 'X' })).toBeNull();
+    expect(swapExercise(perna2, blk.id, 'nao-existe', { id: 'x', name: 'X' })).toBeNull();
+  });
+  it('opções: sem repetir, sem os do bloco, mesmo grupo primeiro e busca sem acento', () => {
+    const opts = swapOptions(plan, 'perna', ['bulgaro'], '');
+    expect(opts.some((o) => o.id === 'bulgaro')).toBe(false);
+    expect(new Set(opts.map((o) => o.id)).size).toBe(opts.length);
+    const legIds = new Set(plan.workouts.filter((x) => x.group === 'perna').flatMap((x) => x.blocks.flatMap((bb) => bb.exercises.map((e) => e.id))));
+    const isLeg = opts.map((o) => legIds.has(o.id));
+    expect(isLeg.indexOf(false)).toBeGreaterThan(isLeg.lastIndexOf(true));
+    expect(swapOptions(plan, 'perna', [], 'elevacao').some((o) => o.id === 'elevacao-pelvica')).toBe(true);
   });
 });

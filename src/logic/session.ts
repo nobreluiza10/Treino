@@ -88,3 +88,59 @@ export function sessionMinutes(s: Session): number | undefined {
   const m = Math.round((s.finishedAt - s.startedAt) / 60000);
   return m > 0 && m <= 300 ? m : undefined;
 }
+
+export interface SwapChoice {
+  id: string;
+  name: string;
+  aliases?: string[];
+  equipment?: PlanExercise['equipment'];
+  measure?: PlanExercise['measure'];
+}
+
+/**
+ * Troca um exercício dentro de um treino mantendo a prescrição (séries, faixa, se segue o ciclo).
+ * O que é do exercício (nome, apelidos, equipamento, observação) vem do escolhido.
+ * Retorna null se o bloco ou o exercício não existirem.
+ */
+export function swapExercise(workout: Workout, blockId: string, oldId: string, chosen: SwapChoice): Workout | null {
+  const bi = workout.blocks.findIndex((b) => b.id === blockId);
+  if (bi < 0) return null;
+  const block = workout.blocks[bi];
+  const ei = block.exercises.findIndex((e) => e.id === oldId);
+  if (ei < 0) return null;
+  const old = block.exercises[ei];
+  const next: PlanExercise = {
+    id: chosen.id,
+    name: chosen.name,
+    aliases: chosen.aliases,
+    cycle: old.cycle,
+    sets: old.sets,
+    extraSets: old.extraSets,
+    warmupSets: old.warmupSets,
+    min: old.min,
+    max: old.max,
+    measure: chosen.measure ?? old.measure,
+    equipment: chosen.equipment ?? old.equipment,
+    optional: old.optional,
+  };
+  const exercises = block.exercises.map((e, i) => (i === ei ? next : e));
+  return { ...workout, blocks: workout.blocks.map((b, i) => (i === bi ? { ...b, exercises } : b)) };
+}
+
+/** Opções para a troca: exercícios do plano (sem repetir), primeiro os do mesmo grupo, filtrados pela busca. */
+export function swapOptions(plan: Plan, group: Workout['group'], exclude: string[], query: string): SwapChoice[] {
+  const norm = (t: string) => t.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+  const q = norm(query.trim());
+  const seen = new Set(exclude);
+  const out: { c: SwapChoice; same: boolean }[] = [];
+  for (const w of plan.workouts)
+    for (const b of w.blocks)
+      for (const e of b.exercises) {
+        if (seen.has(e.id)) continue;
+        seen.add(e.id);
+        const hay = norm([e.name, ...(e.aliases ?? [])].join(' '));
+        if (q && !hay.includes(q)) continue;
+        out.push({ c: { id: e.id, name: e.name, aliases: e.aliases, equipment: e.equipment, measure: e.measure }, same: w.group === group });
+      }
+  return out.sort((a, b) => Number(b.same) - Number(a.same) || a.c.name.localeCompare(b.c.name, 'pt-BR')).map((x) => x.c);
+}
