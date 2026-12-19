@@ -5,6 +5,8 @@ import { fmtSet } from '../../logic/progression';
 import { aiErrorText, generateComment } from '../../services/ai';
 import { cardioCsv, cycleCsv, doBackup, restoreBackup, sessionsCsv, setsCsv, shareFile } from '../../services/exporter';
 import { sessionMinutes } from '../../logic/session';
+import { transcribeOnly, untranscribed } from '../../services/audioQueue';
+import { testTranscription } from '../../services/transcribe';
 import { audios, deleteSession, persisted, sessions, sets, settings, showToast, todayIso, updateSession, updateSettings } from '../../store';
 import type { Session, Settings, SetLog, WeekType } from '../../types';
 import { PlayAudio, Field, Toggle } from '../components/common';
@@ -313,6 +315,29 @@ function AudioSettings() {
   const [key, setKey] = useState(s.transcribeKey);
   const [url, setUrl] = useState(s.transcribeUrl);
   const [model, setModel] = useState(s.transcribeModel);
+  const [test, setTest] = useState<{ busy?: boolean; ok?: boolean; error?: string } | null>(null);
+  const [redo, setRedo] = useState<{ done: number; total: number } | null>(null);
+  const old = untranscribed();
+  const saveAndTest = async () => {
+    await updateSettings({ transcribeKey: key, transcribeUrl: url, transcribeModel: model });
+    if (!key) return setTest({ ok: false, error: 'Cole a chave antes de testar.' });
+    setTest({ busy: true });
+    const r = await testTranscription({ ...settings.value, transcribeKey: key, transcribeUrl: url, transcribeModel: model });
+    setTest(r.ok ? { ok: true } : { ok: false, error: r.error });
+    showToast(r.ok ? 'Transcrição funcionando! O que você falar vira série sozinho.' : r.error, undefined, 6000);
+  };
+  const redoOld = async () => {
+    const list = untranscribed();
+    let done = 0;
+    setRedo({ done, total: list.length });
+    for (const a of list) {
+      const r = await transcribeOnly(a.id);
+      if (r.ok) done++;
+      setRedo({ done, total: list.length });
+    }
+    showToast(done ? `${done} ${done === 1 ? 'áudio transcrito' : 'áudios transcritos'}. Confira e salve em Revisar áudios.` : 'Não consegui transcrever os áudios antigos.');
+    if (done) moreRoute.value = 'revisar';
+  };
   return (
     <div class="screen">
       <SubHeader title="Transcrição de áudio" />
@@ -329,15 +354,22 @@ function AudioSettings() {
         <Field label="Modelo">
           <input class="input" value={model} onInput={(e) => setModel((e.target as HTMLInputElement).value.trim())} />
         </Field>
-        <button
-          class="btn btn-primary btn-block"
-          onClick={async () => {
-            await updateSettings({ transcribeKey: key, transcribeUrl: url, transcribeModel: model });
-            showToast('Transcrição salva. Teste com o microfone num treino.');
-          }}
-        >
-          Salvar
+        <button class="btn btn-primary btn-block" disabled={test?.busy} onClick={saveAndTest}>
+          {test?.busy ? 'Testando…' : 'Salvar e testar'}
         </button>
+        {test?.ok && <div class="notice ok">Funcionando. A partir de agora, o que você falar vira série sozinho.</div>}
+        {test && test.ok === false && <div class="notice warn">{test.error}</div>}
+        {test?.ok && old.length > 0 && (
+          <button class="btn btn-block" disabled={!!redo && redo.done < redo.total} onClick={redoOld}>
+            {redo && redo.done < redo.total ? `Transcrevendo ${redo.done + 1} de ${redo.total}…` : `Transcrever ${old.length} ${old.length === 1 ? 'áudio antigo' : 'áudios antigos'} (você confere antes de salvar)`}
+          </button>
+        )}
+      </section>
+      <section class="card soft small stack">
+        <b>Como conseguir a chave (OpenAI)</b>
+        <span>
+          1) Entre em platform.openai.com e crie a conta. 2) Em Billing, adicione um crédito (o mínimo deles basta por muito tempo). 3) Em API keys, toque em “Create new secret key”, copie e cole aqui. 4) Toque em Salvar e testar.
+        </span>
       </section>
       <section class="card soft small stack">
         <b>Como falar</b>

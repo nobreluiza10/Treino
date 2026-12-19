@@ -102,7 +102,12 @@ export async function processClip(id: string): Promise<ProcessOutcome> {
       try {
         const vocab = voiceCandidates(session, clip.blockId).map((c) => c.name);
         transcript = await transcribe(new Blob([clip.data], { type: clip.mime }), clip.mime, settings.value, vocab);
-        await patchAudio(id, { transcript });
+        if (!transcript) {
+          const error = 'Não reconheci nenhuma fala nesse áudio.';
+          await patchAudio(id, { status: 'revisar', error });
+          return { status: 'revisar', error };
+        }
+        await patchAudio(id, { transcript, error: undefined });
       } catch (e) {
         const err = e as TranscribeError;
         if (err.kind === 'offline') return { status: 'pendente', error: err.message };
@@ -139,4 +144,40 @@ export async function processPending(): Promise<number> {
     running = false;
   }
   return applied;
+}
+
+/**
+ * Só transcreve (não preenche): usado para "tentar de novo" e para áudios antigos que ficaram sem
+ * transcrição. A série é salva depois que você confere — assim nada entra em dobro.
+ */
+export async function transcribeOnly(id: string): Promise<{ ok: boolean; error?: string }> {
+  if (inFlight.has(id)) return { ok: false };
+  inFlight.add(id);
+  try {
+    const clip = await DB.getOne('audio', id);
+    if (!clip) return { ok: false, error: 'Áudio não encontrado.' };
+    if (clip.transcript) return { ok: true };
+    const session = sessions.value.find((s) => s.id === clip.sessionId);
+    const vocab = session ? voiceCandidates(session, clip.blockId).map((c) => c.name) : [];
+    try {
+      const transcript = await transcribe(new Blob([clip.data], { type: clip.mime }), clip.mime, settings.value, vocab);
+      if (!transcript) {
+        await patchAudio(id, { status: 'revisar', error: 'Não reconheci nenhuma fala nesse áudio.' });
+        return { ok: false, error: 'Não reconheci nenhuma fala nesse áudio.' };
+      }
+      await patchAudio(id, { transcript, status: 'revisar', error: undefined });
+      return { ok: true };
+    } catch (e) {
+      const error = e instanceof Error ? e.message : 'Falha na transcrição.';
+      await patchAudio(id, { error });
+      return { ok: false, error };
+    }
+  } finally {
+    inFlight.delete(id);
+  }
+}
+
+/** Áudios que ficaram para revisar sem nenhuma transcrição (ex.: gravados antes de configurar a chave). */
+export function untranscribed() {
+  return audios.value.filter((a) => a.status === 'revisar' && !a.transcript);
 }

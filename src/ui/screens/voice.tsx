@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'preact/hooks';
 import { fmtSet } from '../../logic/progression';
 import { parseVoice } from '../../logic/voice';
-import { applySegments, processClip, voiceCandidates } from '../../services/audioQueue';
+import { applySegments, processClip, transcribeOnly, voiceCandidates } from '../../services/audioQueue';
 import { canRecord, cancelRecording, startRecording, stopRecording } from '../../services/recorder';
 import { transcribeConfigured } from '../../services/transcribe';
 import { rest, startRest, unlockAudio } from '../../services/timer';
@@ -9,6 +9,7 @@ import { audios, deleteAudio, deleteSets, newId, patchAudio, saveAudio, sessions
 import type { Session } from '../../types';
 import { PlayAudio, Sheet, Stepper, TimerInline } from '../components/common';
 import { IconMic, IconStop } from '../icons';
+import { go } from '../nav';
 
 const MAX_MS = 12000;
 
@@ -116,7 +117,8 @@ export function ReviewSheet({ clipId, onClose }: { clipId: string; onClose: () =
   const clip = audios.value.find((a) => a.id === clipId);
   const session = clip && sessions.value.find((s) => s.id === clip.sessionId);
   if (!clip || !session) return null;
-  return <ReviewInner clip={clip} session={session} onClose={onClose} />;
+  // recria o formulário quando a transcrição chega (ex.: depois de "Tentar de novo")
+  return <ReviewInner key={clip.transcript ?? 'sem-texto'} clip={clip} session={session} onClose={onClose} />;
 }
 
 function ReviewInner({ clip, session, onClose }: { clip: AudioMeta; session: Session; onClose: () => void }) {
@@ -129,6 +131,7 @@ function ReviewInner({ clip, session, onClose }: { clip: AudioMeta; session: Ses
   const [secs, setSecs] = useState(first?.seconds);
   const [load, setLoad] = useState(first?.load);
   const ok = measure === 'time' ? (secs ?? 0) > 0 : (reps ?? 0) > 0;
+  const [retrying, setRetrying] = useState(false);
 
   return (
     <Sheet onClose={onClose} label="Conferir áudio">
@@ -139,7 +142,33 @@ function ReviewInner({ clip, session, onClose }: { clip: AudioMeta; session: Ses
           <b>“{clip.transcript}”</b>
         </div>
       ) : (
-        <div class="notice">{clip.error ?? 'Ainda não transcrito.'} Ouça e preencha abaixo.</div>
+        <div class="stack" style={{ gap: '8px' }}>
+          <div class="notice">{clip.error ?? 'Ainda não transcrito.'} Ouça e preencha abaixo.</div>
+          {!transcribeConfigured(settings.value) ? (
+            <button
+              class="btn btn-block btn-outline"
+              onClick={() => {
+                onClose();
+                go('mais', 'audio');
+              }}
+            >
+              Configurar a transcrição
+            </button>
+          ) : (
+            <button
+              class="btn btn-block btn-outline"
+              disabled={retrying}
+              onClick={async () => {
+                setRetrying(true);
+                const r = await transcribeOnly(clip.id);
+                setRetrying(false);
+                if (!r.ok && r.error) showToast(r.error);
+              }}
+            >
+              {retrying ? 'Transcrevendo…' : 'Tentar transcrever de novo'}
+            </button>
+          )}
+        </div>
       )}
       <PlayAudio id={clip.id} label="Ouvir o que falei" />
       <label class="field">
